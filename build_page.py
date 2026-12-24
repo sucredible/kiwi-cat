@@ -97,7 +97,8 @@ def main():
     if "--three" in sys.argv:
         bundle_three(sys.argv[sys.argv.index("--three") + 1])
     glb, images = split_glb(HERE / "cat.glb")
-    model = json.dumps({"glb": glb, "color": images["fur_color"], "mask": images["fur_mask"]})
+    pics = {"color": "fur_color", "mask": "fur_mask", "walk": "walk_color", "walkMask": "walk_mask", "tag": "tag_color"}
+    model = json.dumps({"glb": glb, **{k: images[v] for k, v in pics.items()}})
     html = (SRC / "page.html").read_text(encoding="utf-8")
     safe = lambda s: s.replace("</script", "<\\/script")
     for tag, text in (("/*THREE*/", safe(LIB.read_text(encoding="utf-8"))), ("/*MODEL*/", f"window.CAT_MODEL = {model};"),

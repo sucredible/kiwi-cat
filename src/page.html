@@ -2,8 +2,8 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>턱시도 고양이</title>
-<meta name="claude:search" content="방석에 앉은 턱시도 고양이를 만지고 노는 3D 장난감 페이지. 마우스나 손가락으로 쓰다듬으면 털이 눕고 골골송을 부르며, 깃털과 츄르로 놀아 줄 수 있고, 불을 끄면 눈이 빛난다. 블렌더로 만든 모델을 WebGL로 그린 가상 반려묘(virtual pet).">
+<title>우리집 고양이 키위</title>
+<meta name="claude:search" content="빈 방석을 누르면 턱시도 고양이 키위가 걸어 들어와 앉는 3D 장난감 페이지. 쓰다듬으면 골골거리고, 빗으로 빗으면 털이 반질반질해지며, 깃털과 츄르로 놀아 줄 수 있고, 불을 끄면 눈이 빛난다. 목에는 kiwi라고 새긴 키위 이름표를 달았다. 블렌더로 만든 모델을 WebGL로 그린 가상 반려묘(virtual pet).">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <style>
@@ -15,12 +15,23 @@ body{margin:0;overflow:hidden;background:var(--wall);color:var(--ink);font:17px/
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;opacity:0;transition:opacity .8s}
 .ready canvas{opacity:1}
 canvas[data-tool=hand]{cursor:grab}canvas[data-tool=hand][data-pet]{cursor:grabbing}
-canvas[data-tool=feather],canvas[data-tool=churu]{cursor:none}
-h1{position:fixed;margin:0;top:max(22px,env(safe-area-inset-top));left:max(24px,env(safe-area-inset-left));font-size:clamp(30px,4.4vw,46px);line-height:1.05;font-weight:400;pointer-events:none}
+canvas:not([data-tool=hand]){cursor:none}
+h1{position:fixed;margin:0;top:max(20px,env(safe-area-inset-top));left:max(22px,env(safe-area-inset-left));pointer-events:none;opacity:0;transition:opacity .8s .5s}
+h1 svg{display:block;width:auto;height:clamp(40px,5vw,56px)}
+.come h1{opacity:1}
+#door{position:fixed;inset:0;width:100%;border-radius:0;padding:0 16px;display:flex;flex-direction:column;align-items:center;gap:0;opacity:0;transition:opacity .7s;cursor:pointer}
+#door:hover{background:none}#door:active{transform:none}#door:focus-visible{outline-offset:-8px}
+.ready #door{opacity:1}
+.come #door{opacity:0;pointer-events:none}
+#door span{margin-top:min(15vh,150px);font-size:clamp(24px,3.4vw,38px);line-height:1.2}
+#door svg{width:auto;height:clamp(104px,21vh,190px);margin-top:14px}
+#door em{position:absolute;bottom:max(44px,env(safe-area-inset-bottom));font-style:normal;font-size:clamp(17px,2vw,20px);padding:9px 24px;border-radius:99px;background:var(--paper);box-shadow:0 10px 30px #0b2a2840;transition:transform .15s}
+#door:hover em{transform:scale(1.04)}
 footer{position:fixed;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));display:grid;justify-items:center;gap:12px;padding-inline:12px;pointer-events:none}
 #say{margin:0;font-size:clamp(17px,2vw,20px);padding:5px 18px;border-radius:99px;background:var(--paper);text-align:center;transition:opacity .25s,background .9s}
 #say:empty{visibility:hidden}
-nav{display:flex;gap:4px;padding:6px;border-radius:26px;background:var(--paper);box-shadow:0 10px 30px #0b2a2840;pointer-events:auto;transition:background .9s}
+body:not(.home) nav{opacity:0;visibility:hidden}
+nav{display:flex;gap:4px;padding:6px;border-radius:26px;background:var(--paper);box-shadow:0 10px 30px #0b2a2840;pointer-events:auto;transition:background .9s,opacity .6s}
 button{appearance:none;border:0;background:none;color:inherit;font:inherit;font-size:14px;line-height:1.2;width:72px;padding:9px 4px 8px;border-radius:20px;display:grid;justify-items:center;gap:4px;cursor:pointer;transition:background .15s,color .15s,transform .15s}
 button:hover{background:color-mix(in srgb,var(--ink) 9%,transparent)}
 button:active{transform:scale(.95)}
@@ -28,24 +39,30 @@ button:focus-visible,canvas:focus-visible{outline:3px solid var(--on);outline-of
 canvas:focus-visible{outline-color:var(--ink);outline-offset:-6px}
 nav [aria-pressed=true][data-tool]{background:var(--on);color:#fff}
 :root[data-night] nav [aria-pressed=true][data-tool]{color:#1a2a33}
-svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+nav svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 hr{width:2px;margin:10px 4px;border:0;border-radius:2px;background:color-mix(in srgb,var(--ink) 18%,transparent)}
 #b-sound:not([data-mute]) [data-off],#b-sound[data-mute] [data-on]{display:none}
 #load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;font-size:20px;pointer-events:none;transition:opacity .4s}
 .ready #load{opacity:0}
-@media(max-width:420px){button{width:60px;font-size:13px}nav{gap:0}}
-@media(max-height:480px){#say{display:none}}
+@media(max-width:480px){footer{padding-inline:8px}nav{gap:0;padding:5px;width:100%}nav button{flex:1;width:auto;padding-inline:0;font-size:13px;letter-spacing:-.3px}nav hr{margin-inline:1px}}
+@media(max-height:480px){#say{display:none}#door span{margin-top:14px;font-size:20px}#door svg{height:18vh;margin-top:4px}#door em{bottom:14px;padding:6px 20px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
-<canvas id="stage" tabindex="0" data-tool="hand" role="img" aria-label="방석에 앉은 턱시도 고양이. 문지르거나 스페이스 키를 누르면 쓰다듬을 수 있습니다."></canvas>
-<h1>턱시도 고양이</h1>
-<p id="load" role="status">고양이를 깨우는 중…</p>
+<canvas id="stage" tabindex="-1" data-tool="hand" role="img" aria-label="방석에 앉은 턱시도 고양이 키위. 문지르거나 스페이스 키를 누르면 쓰다듬을 수 있습니다."></canvas>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><symbol id="logo" viewBox="0 0 340 184">
+<g fill="none" stroke="currentColor" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"><path d="M20 34h72c0 50-26 86-68 107M30 84h46M138 15v154M178 129h104M230 129v40M320 15v154"/></g>
+<g transform="translate(228 54)"><circle r="48" fill="#7b5631"/><circle r="41" fill="#7fb832"/><path d="M0-38V38M-38 0H38M-27-27 27 27M27-27-27 27M-15-35 15 35M15-35-15 35M-35-15 35 15M-35 15 35-15" stroke="#b5dc62" stroke-width="3" stroke-linecap="round"/><ellipse rx="17" ry="13" fill="#fbf6dc"/><g fill="#17110f"><ellipse id="s" cx="25.500" rx="4.200" ry="2.300"/><use href="#s" transform="rotate(36)"/><use href="#s" transform="rotate(72)"/><use href="#s" transform="rotate(108)"/><use href="#s" transform="rotate(144)"/><use href="#s" transform="rotate(180)"/><use href="#s" transform="rotate(216)"/><use href="#s" transform="rotate(252)"/><use href="#s" transform="rotate(288)"/><use href="#s" transform="rotate(324)"/></g></g>
+</symbol></svg>
+<h1 aria-label="키위"><svg viewBox="0 0 340 184" aria-hidden="true"><use href="#logo"/></svg></h1>
+<button id="door" aria-label="우리집 고양이 키위 부르기"><span>우리집 고양이</span><svg viewBox="0 0 340 184" aria-hidden="true"><use href="#logo"/></svg><em>방석을 눌러 키위를 불러 보세요</em></button>
+<p id="load" role="status">방석을 펴는 중…</p>
 <footer>
 <p id="say" role="status" aria-live="polite"></p>
 <nav aria-label="놀이 도구">
 <button id="t-hand" data-tool="hand" aria-pressed="true"><svg viewBox="0 0 28 28"><path d="M9 15V7.5a1.9 1.9 0 0 1 3.8 0V13M12.800 12.500V5.400a1.900 1.900 0 0 1 3.800 0V13M16.600 13V7a1.900 1.900 0 0 1 3.800 0v8.500c0 5-2.900 8-7.200 8-3.200 0-4.900-1.500-6.600-4.300L4.300 15.300c-1-1.700 1.200-3.100 2.500-1.700L9 16"/></svg>쓰다듬기</button>
+<button id="t-brush" data-tool="brush" aria-pressed="false"><svg viewBox="0 0 28 28"><path d="M5 7.500h10.500c3 0 4.500-1 7-1a1.800 1.800 0 0 1 0 3.600c-2.500 0-4-.100-7 1.900H5a2.250 2.250 0 0 1 0-4.500ZM5.800 12v7.500M9 12v7.500M12.200 12v7.500M15.400 12v7.500"/></svg>빗질하기</button>
 <button id="t-feather" data-tool="feather" aria-pressed="false"><svg viewBox="0 0 28 28"><path d="M4 24 16 12M23.500 4.500c-7-.8-12.500 2.300-13.300 9.300-.2 1.500 0 3 .3 4 1 .3 2.500.500 4 .300 7-.800 10-6.600 9-13.600ZM14.500 13.500V8.700M12.800 15.300h6"/></svg>깃털</button>
 <button id="t-churu" data-tool="churu" aria-pressed="false"><svg viewBox="0 0 28 28"><path d="m9.500 13.500 8.800-8.800a2 2 0 0 1 2.800 0l2.200 2.200a2 2 0 0 1 0 2.800l-8.800 8.800-6.200.800ZM15.500 7.500l5 5M8.300 19.700c-1.600 0-2.600 1-2.600 2.300S6.500 24 7.500 24s1.900-.800 1.900-2"/></svg>츄르</button>
 <hr>

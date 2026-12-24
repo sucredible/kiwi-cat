@@ -1,9 +1,10 @@
-"""턱시도 고양이를 코드로 빚는 블렌더 스크립트.
+"""고양이 키위를 코드로 빚는 블렌더 스크립트.
 
 실행:  /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python-exit-code 1 --python build_cat.py
 결과:  cat.blend (블렌더 원본), cat.glb (웹에서 쓰는 모델)
 
 좌표: 1 = 약 10cm, 고양이는 -Y 쪽을 보고 앉아 있고 Z가 위쪽이다. +X가 고양이의 왼쪽.
+몸은 두 벌이다. 앉은 몸(Cat_Fur)과, 방석까지 걸어올 때 쓰는 선 몸(Cat_Walk). 목걸이 위쪽 머리와 꼬리는 함께 쓴다.
 """
 import math
 import os
@@ -29,6 +30,13 @@ SPINE = np.array([[0, 0.48, 0.40], [0, 0.38, 0.92], [0, 0.13, 1.34], [0, -0.10, 
 SPINE_BONES = ["hips", "spine", "chest", "neck", "head"]
 COLLAR_C, COLLAR_SLOPE = np.array([0, -0.15, 1.69], F), 0.36
 TAIL_N, TAIL_LEN, TAIL_Y0, TAIL_Z = 12, 2.75, 0.80, 0.30
+UP_ = np.array([0, -COLLAR_SLOPE, 1.0], F) / math.hypot(COLLAR_SLOPE, 1)      # 목걸이 고리가 바라보는 쪽
+
+# 걷는 몸: 앉은 몸의 목을 앞으로 PITCH만큼 숙여 WALK_C로 옮긴 것이 걷는 목이다. 팔다리는 어깨→팔꿈치→발목→발끝, 골반→무릎→뒤꿈치→발끝
+PITCH = math.radians(34)
+WALK_C, WALK_HEAD = np.array([0, 0.02, 1.24], F), np.array([0, 0.03, 0.05], F)
+WARM = np.array([[0.25, -0.12, 1.14], [0.25, 0.09, 0.71], [0.225, -0.12, 0.25], [0.225, -0.40, 0.09]], F)
+WLEG = np.array([[0.25, 0.84, 1.13], [0.29, 0.52, 0.73], [0.24, 0.99, 0.42], [0.235, 0.66, 0.08]], F)
 
 
 # ------------------------------------------------------------------ 1. 모양을 정하는 거리 함수
@@ -148,6 +156,56 @@ def body_sdf(P, g=None):
     d = smax(d, -ell(h, (0, -0.44, -0.415), (0.195, 0.27, 0.125)), 0.03)      # 입 안
     d = smax(d, -(norm(s - EYE) - (EYE_R + 0.010)), 0.05)                       # 눈구멍
     return smax(d, -z, 0.05)                                                     # 바닥은 평평하게
+
+
+def pitch(a):
+    c, s_ = math.cos(a), math.sin(a)
+    return np.array([[1, 0, 0], [0, c, -s_], [0, s_, c]], F)
+
+
+def to_walk(p):
+    """앉은 자세의 가슴·목에 있는 점이 걷는 자세에서는 어디인지."""
+    return (np.asarray(p, F) - SPINE[2]) @ pitch(PITCH).T + WALK_C
+
+
+def from_walk(p):
+    return (np.asarray(p, F) - WALK_C) @ pitch(PITCH) + SPINE[2]
+
+
+def paw(s, c):
+    d = ell(s, c, (0.175, 0.225, 0.130))
+    for dx in (-0.105, -0.035, 0.035, 0.105):
+        d = smin(d, ell(s, (c[0] + dx, c[1] - 0.175 + abs(dx) * 0.45, c[2] - 0.040), (0.054, 0.085, 0.085)), 0.025)
+    return d
+
+
+def walk_parts(P):
+    s = P.astype(F).copy()
+    s[:, 0] = np.abs(s[:, 0])
+    q = from_walk(s)
+    neck = smax(parts(q)["torso"], np.abs((q - COLLAR_C) @ UP_ + 0.17) - 0.24, 0.10)      # 목걸이 언저리는 앉은 몸의 목 그대로
+    d = cap(s, (0, -0.02, 1.19), (0, 0.76, 1.21), 0.51, 0.45)
+    d = smin(d, ell(s, (0, 0.36, 1.10), (0.46, 0.66, 0.45)), 0.15)
+    d = smin(d, ell(s, (0, 0.85, 1.16), (0.47, 0.46, 0.47)), 0.22)
+    d = smin(d, ell(s, (0, -0.24, 1.05), (0.43, 0.36, 0.44)), 0.20)
+    out = {"torso": smin(d, neck, 0.26)}
+    a = cap(s, WARM[0], WARM[1], 0.23, 0.175)
+    a = smin(a, cap(s, WARM[1] + np.array([0, -0.08, 0], F), WARM[2] + np.array([0, -0.02, 0], F), 0.165, 0.138), 0.14)
+    out["arm"] = smin(a, paw(s, (0.230, -0.23, 0.140)), 0.10)
+    h = ell(s, (0.25, 0.80, 1.00), (0.245, 0.37, 0.44))
+    back = np.array([0, -0.02, 0], F)
+    out["thigh"] = smin(h, cap(s, WLEG[1] + np.array([0, 0.05, 0], F), WLEG[2] + back, 0.190, 0.125), 0.16)
+    f = cap(s, WLEG[2] + back, WLEG[2] * 0.35 + WLEG[3] * 0.65, 0.120, 0.120)
+    out["foot"] = smin(f, paw(s, (0.240, 0.79, 0.130)), 0.10)
+    return out
+
+
+def walk_sdf(P, g=None):
+    g = g or walk_parts(P)
+    d = smin(g["torso"], g["arm"], 0.14)
+    d = smin(d, g["thigh"], 0.18)
+    d = smin(d, g["foot"], 0.08)
+    return smax(d, -P[:, 2], 0.05)
 
 
 # ------------------------------------------------------------------ 2. 거리 함수를 메시로
@@ -378,6 +436,26 @@ def coat(P, N, part, aux):
     return np.clip(col * (1 + fine[:, None] * 0.05), 0, 1), np.clip(fur, 0, 1)
 
 
+def walk_coat(P, N, part, aux):
+    """걷는 몸의 무늬. 앉은 몸과 같은 하얀 셔츠·배·장갑·양말."""
+    s = np.stack([np.abs(P[:, 0]), P[:, 1], P[:, 2]], -1)
+    x, y, z = s.T
+    q = from_walk(s)
+    fine = vnoise(P * 11.0, 2) - 0.5
+    edge = (vnoise(P * 3.1, 1) - 0.5) * 0.13 + fine * 0.045
+    g = walk_parts(P)
+    wide = 0.27 + 0.13 * sstep(1.75, 1.35, q[:, 2])
+    shirt = sstep(0.02, -0.02, x - wide + edge) * sstep(-0.14, -0.26, q[:, 1] + edge) * sstep(0.10, -0.10, y)
+    shirt = np.maximum(shirt, sstep(0.02, -0.02, x - 0.27 + edge) * sstep(0.02, -0.02, z - 0.93 + edge) * sstep(1.12, 1.0, y + edge))
+    leg = np.minimum(g["arm"], np.minimum(g["thigh"], g["foot"])) < g["torso"] + 0.01
+    front = g["arm"] < np.minimum(g["thigh"], g["foot"])
+    sock = sstep(0.02, -0.02, z - np.where(front, 0.50, 0.33) + edge * 1.2)
+    shirt = np.where(leg, np.maximum(sock, shirt * (N[:, 0] * np.sign(P[:, 0]) < -0.3)), shirt)
+    col = mix(mix(np.broadcast_to(BLACK, P.shape), SOOT, vnoise(P * 1.9, 4)), WHITE, shirt)
+    fur = 1 - 0.7 * sstep(0.035, 0.010, z)
+    return np.clip(col * (1 + fine[:, None] * 0.05), 0, 1), fur
+
+
 # ------------------------------------------------------------------ 4. 따로 만드는 조각들
 class Piece:
     """꼭짓점·면·부위 번호를 모아 두는 상자."""
@@ -554,6 +632,65 @@ def body_weights(V, E):
     W = smooth(np.stack([names[n] for n in order], -1), E, 7, 0.5)
     W = np.where(W < 0.01, 0, W)
     return {n: W[:, i] / W.sum(1) for i, n in enumerate(order)}
+
+
+def walk_weights(V, E):
+    g = walk_parts(V)
+    s = V.copy()
+    s[:, 0] = np.abs(s[:, 0])
+    left = V[:, 0] >= 0
+    D = np.stack([g["torso"], g["arm"], np.minimum(g["thigh"], g["foot"])], -1)
+    M = np.exp(-(D - D.min(1, keepdims=True)) / 0.035)
+    M /= M.sum(1, keepdims=True)
+    names = {}
+
+    def add(n, w, side=False):
+        for n_, w_ in ((n + "_L", np.where(left, w, 0)), (n + "_R", np.where(left, 0, w))) if side else ((n, w),):
+            names["w_" + n_] = names.get("w_" + n_, 0) + w_
+
+    tw, _ = chain_weights(s * np.array([0, 1, 1], F), WSPINE, ["hips", "spine", "chest"])
+    band = sstep(-0.32, -0.08, (from_walk(s) - COLLAR_C) @ UP_)                        # 목걸이와 똑같이 움직이는 곳
+    for n, w in tw.items():
+        add(n, w * M[:, 0] * (1 - band))
+    add("chest", M[:, 0] * band * 0.62)
+    add("neck", M[:, 0] * band * 0.38)
+    for k, pts, bones, root in ((1, WARM, ["arm1", "arm2", "paw"], "chest"), (2, WLEG, ["haunch", "shin", "foot"], "hips")):
+        w, par = chain_weights(s, pts, bones)
+        top = 0.8 * (1 - sstep(0.0, 0.55, par))
+        add(root, M[:, k] * top)
+        for n, v in w.items():
+            add(n, M[:, k] * v * (1 - top), True)
+    order = list(names)
+    W = smooth(np.stack([names[n] for n in order], -1), E, 6, 0.5)
+    W = np.where(W < 0.01, 0, W)
+    return {n: W[:, i] / W.sum(1) for i, n in enumerate(order)}
+
+
+def walk_fur(P, N):
+    """걷는 몸의 털 길이와 눕는 방향."""
+    s = P.copy()
+    sx = np.where(P[:, 0] >= 0, 1, -1).astype(F)
+    s[:, 0] = np.abs(s[:, 0])
+    g = walk_parts(P)
+    z, y = P[:, 2], P[:, 1]
+    D = np.stack([g[n] for n in ("torso", "arm", "thigh", "foot")], -1)
+    M = np.exp(-(D - D.min(1, keepdims=True)) / 0.06)
+    M /= M.sum(1, keepdims=True)
+    long = 0.150 + 0.080 * sstep(-0.05, -0.40, y) * sstep(1.45, 1.10, z)
+    k = np.stack([long, 0.055 + 0.080 * sstep(0.35, 0.95, z), 0.060 + 0.080 * sstep(0.35, 0.85, z), np.full(len(P), 0.055)], -1)
+    L = (k * M).sum(1)
+    band = np.abs((from_walk(s) - COLLAR_C) @ UP_)
+    L = np.where(D[:, 0] < D[:, 1] + 0.02, L * (0.24 + 0.76 * sstep(0.045, 0.20, band)), L)
+    one = np.ones((len(P), 1), F)
+    chest = sstep(-0.1, -0.5, y)[:, None]
+    toe = sstep(0.28, 0.16, z)[:, None]
+    down = np.array([0, 0.0, -1.0], F) * (1 - toe) + np.array([0, -1.0, -0.15], F) * toe
+    flows = [np.array([0.05, 0.85, -0.45], F) * one * (1 - chest) + np.array([0.0, 0.45, -0.85], F) * chest,
+             down, np.array([0.03, 0.45, -0.85], F) * one * (1 - toe) + down * toe, down]
+    f = sum(M[:, i:i + 1] * unit(flows[i]) for i in range(4))
+    f[:, 0] *= sx
+    f = f - N * (f * N).sum(1, keepdims=True)
+    return L.astype(F), unit(f).astype(F)
 
 
 def fur_length(P, part, aux):
@@ -764,7 +901,7 @@ BONES = {
     "jaw": (JAW, HEAD + np.array([0, -0.66, -0.42], F), "head"),
     "tongue1": (HEAD + np.array([0, -0.29, -0.345], F), HEAD + np.array([0, -0.48, -0.345], F), "jaw"),
     "tongue2": (HEAD + np.array([0, -0.48, -0.345], F), HEAD + np.array([0, -0.66, -0.345], F), "tongue1"),
-    "bell": ((0, -0.80, 1.47), (0, -0.80, 1.30), "chest"),
+    "tag": ((0, -0.80, 1.47), (0, -0.80, 1.30), "chest"),
 }
 for _s, _x in (("L", 1), ("R", -1)):
     _m = np.array([_x, 1, 1], F)
@@ -781,20 +918,34 @@ for _s, _x in (("L", 1), ("R", -1)):
         f"arm2_{_s}": (ARM[1] * _m, ARM[2] * _m, f"arm1_{_s}"),
         f"paw_{_s}": (ARM[2] * _m, ARM[3] * _m, f"arm2_{_s}"),
         f"haunch_{_s}": (np.array([0.50, 0.55, 0.60], F) * _m, np.array([0.62, 0.0, 0.30], F) * _m, "root"),
-        f"foot_{_s}": (np.array([0.62, 0.0, 0.14], F) * _m, np.array([0.62, -0.6, 0.10], F) * _m, f"haunch_{_s}"),
+        f"shin_{_s}": (np.array([0.62, 0.0, 0.30], F) * _m, np.array([0.62, 0.06, 0.14], F) * _m, f"haunch_{_s}"),
+        f"foot_{_s}": (np.array([0.62, 0.0, 0.14], F) * _m, np.array([0.62, -0.6, 0.10], F) * _m, f"shin_{_s}"),
     })
 for _i in range(TAIL_N):
     _a, _b = TAIL_Y0 + TAIL_LEN * _i / TAIL_N, TAIL_Y0 + TAIL_LEN * (_i + 1) / TAIL_N
     BONES[f"tail_{_i + 1:02d}"] = ((0, _a, TAIL_Z), (0, _b, TAIL_Z), "hips" if _i == 0 else f"tail_{_i:02d}")
 
+# 걷는 몸의 뼈대. 웹에서는 이 자리로 앉은 뼈대를 옮겨 걷게 하고, 앉을 때 두 자세를 이어 준다
+WSPINE = np.array([[0, 1.02, 1.14], [0, 0.52, 1.23], WALK_C, to_walk(SPINE[3])], F)
+WHEAD = to_walk(SPINE[4]) + WALK_HEAD
+WBONES = {
+    "w_hips": (WSPINE[0], WSPINE[1], None), "w_spine": (WSPINE[1], WSPINE[2], "w_hips"), "w_chest": (WSPINE[2], WSPINE[3], "w_spine"),
+    "w_neck": (WSPINE[3], to_walk(SPINE[4]), "w_chest"), "w_head": (WHEAD, WHEAD + SPINE[5] - SPINE[4], "w_neck"),
+    "w_tail_01": ((0, 1.26, 1.30), (0, 1.26 + TAIL_LEN / TAIL_N, 1.30), "w_hips"),
+}
+for _s, _x in (("L", 1), ("R", -1)):
+    for _p, _names, _up in ((WARM, ("arm1", "arm2", "paw"), "w_chest"), (WLEG, ("haunch", "shin", "foot"), "w_hips")):
+        for _i, _n in enumerate(_names):
+            WBONES[f"w_{_n}_{_s}"] = (_p[_i] * [_x, 1, 1], _p[_i + 1] * [_x, 1, 1], _up if _i == 0 else f"w_{_names[_i - 1]}_{_s}")
 
-def build_rig():
-    arm = bpy.data.armatures.new("CatRig")
-    rig = bpy.data.objects.new("CatRig", arm)
+
+def build_rig(name, bones):
+    arm = bpy.data.armatures.new(name)
+    rig = bpy.data.objects.new(name, arm)
     bpy.context.scene.collection.objects.link(rig)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.mode_set(mode="EDIT")
-    for n, (a, b, p) in BONES.items():
+    for n, (a, b, p) in bones.items():
         e = arm.edit_bones.new(n)
         e.head, e.tail = Vector(map(float, a)), Vector(map(float, b))
         if p:
@@ -830,15 +981,36 @@ def build_fur(rig):
     part = np.concatenate([p.part for p in ps])
     aux = np.concatenate([p.aux for p in ps])
 
-    fur, b = principled("Fur", BLACK, 0.9)
-    ob = make_object("Cat_Fur", V, faces, W, [fur])
-    me = ob.data
-    N = np.empty(len(V) * 3, F)
-    me.vertices.foreach_get("normal", N)
-    N = N.reshape(-1, 3)
-    L = fur_length(V, part, aux)
-    flow = fur_flow(V, N, part)
+    ob = make_object("Cat_Fur", V, faces, W, [principled("Fur", BLACK, 0.9)[0]])
     full = lambda P: np.minimum(body_sdf(P), jaw_sdf(P))
+    dress(ob, part, aux, lambda N: (fur_length(V, part, aux), fur_flow(V, N, part)), full, coat, "fur", TEX)
+    bind(ob, rig)
+
+
+def build_walk(rig):
+    V, Q, E = mesh_sdf(walk_sdf, (-0.75, -1.15, -0.08), (0.75, 1.60, 2.15), 0.045)
+    keep = ((from_walk(V) - COLLAR_C) @ UP_ < 0.045)[Q].all(1)                           # 목걸이 위는 앉은 몸의 머리가 맡는다
+    ids = np.unique(Q[keep])
+    back = np.zeros(len(V), int)
+    back[ids] = np.arange(len(ids))
+    W = {n: w[ids] for n, w in walk_weights(V, E).items()}
+    V, Q = V[ids], back[Q[keep]]
+    ob = make_object("Cat_Walk", V, Q, W, [principled("FurWalk", BLACK, 0.9)[0]])
+    head = np.array([0, *(WHEAD - SPINE[4])[1:]], F)
+    full = lambda P: np.minimum(walk_sdf(P), np.minimum(parts(P - head)["head"], jaw_sdf(P - head)))
+    zero = np.zeros(len(V))
+    dress(ob, zero, zero, lambda N: walk_fur(V, N), full, walk_coat, "walk", TEX // 2)
+    bind(ob, rig)
+
+
+def dress(ob, part, aux, hair, full, paint, name, size):
+    """메시에 털 길이·결·그늘을 적어 넣고, 펼친 그림(UV)에 색을 칠한다."""
+    me = ob.data
+    V, N = np.empty(len(me.vertices) * 3, F), np.empty(len(me.vertices) * 3, F)
+    me.vertices.foreach_get("co", V)
+    me.vertices.foreach_get("normal", N)
+    V, N = V.reshape(-1, 3), N.reshape(-1, 3)
+    L, flow = hair(N)
     ao = occlusion(full, V, N, L)
     ao[part == LID_] = 0.95
     for n, kind, val in (("_FURLEN", "FLOAT", L), ("_AO", "FLOAT", ao)):
@@ -847,6 +1019,7 @@ def build_fur(rig):
     me.attributes.new("_FLOW", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", yup.ravel())
 
     # 펼치기 → 점마다 색 계산 → 그림으로 저장
+    bpy.ops.object.select_all(action="DESELECT")
     bpy.context.view_layer.objects.active = ob
     ob.select_set(True)
     bpy.ops.object.mode_set(mode="EDIT")
@@ -862,23 +1035,23 @@ def build_fur(rig):
     me.uv_layers.active.data.foreach_get("uv", uv)
     uv = uv.reshape(-1, 2)[tl].reshape(-1, 3, 2)
     att = np.concatenate([V, N, part[:, None], aux[:, None]], 1).astype(F)[tv].reshape(-1, 3, 8)
-    grid, hit = raster_uv(uv, att, TEX)
+    grid, hit = raster_uv(uv, att, size)
     A = grid[hit]
     col, mask = [], []
     for c in np.array_split(A, 8):
-        a_, b_ = coat(c[:, :3], unit(c[:, 3:6]), np.round(c[:, 6]).astype(int), c[:, 7])
+        a_, b_ = paint(c[:, :3], unit(c[:, 3:6]), np.round(c[:, 6]).astype(int), c[:, 7])
         col.append(a_)
         mask.append(b_)
-    tex = np.zeros((TEX, TEX, 3), F)
-    msk = np.zeros((TEX, TEX, 3), F)
+    tex = np.zeros((size, size, 3), F)
+    msk = np.zeros((size, size, 3), F)
     tex[hit] = np.concatenate(col)
     m = np.concatenate(mask)
     msk[hit] = np.stack([np.ones_like(m), 0.45 + 0.5 * m, np.zeros_like(m)], -1)
-    link_image(fur, b, "Base Color", make_image("fur_color", bleed(tex, hit)))
-    link_image(fur, b, "Roughness", make_image("fur_mask", bleed(msk, hit), False), "Green")
-    bind(ob, rig)
-    print(f"  털옷 메시: 꼭짓점 {len(V)}개, UV 사용률 {hit.mean():.0%}")
-    return ob
+    mat = me.materials[0]
+    b = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    link_image(mat, b, "Base Color", make_image(f"{name}_color", bleed(tex, hit)))
+    link_image(mat, b, "Roughness", make_image(f"{name}_mask", bleed(msk, hit), False), "Green")
+    print(f"  {ob.name}: 꼭짓점 {len(V)}개, UV 사용률 {hit.mean():.0%}")
 
 
 def build_face(rig):
@@ -965,7 +1138,84 @@ def build_eyes(rig):
         ob.matrix_world = M
 
 
-def build_props(rig, body):
+def stroke(pts, r, z0, z1, n=10):
+    """끝이 둥근 굵은 획을 위아래로 잡아늘인 기둥들. 글자를 파낼 때 쓴다."""
+    out = []
+    for a, b in zip(pts[:-1], pts[1:]):
+        a, b = np.array(a, F), np.array(b, F)
+        t = math.atan2(b[1] - a[1], b[0] - a[0])
+        ring = [p + r * np.array([math.cos(t + u), math.sin(t + u)], F) for p, u0 in ((b, -math.pi / 2), (a, math.pi / 2)) for u in np.linspace(u0, u0 + math.pi, n)]
+        k = len(ring)
+        out.append((np.array([(*p, z) for z in (z0, z1) for p in ring], F), [tuple(range(k))[::-1], tuple(range(k, 2 * k))] + [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)], 0, {}))
+    return out
+
+
+def build_tag(rig, front):
+    """키위 이름표: 갈색 껍질 안에 초록 과육과 크림색 심. 심에 kiwi를 음각으로 파고 까만 씨를 두른다. 앞면이 +z가 되게 만들어 돌려 단다."""
+    n, R = 64, 0.27
+    prof = [(R * 0.90, -0.030), (R * 0.985, -0.018), (R, 0.002), (R * 0.985, 0.022), (R * 0.945, 0.031), (R * 0.90, 0.027), (R * 0.868, 0.013)]
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    V = np.array([(r * math.cos(t), r * math.sin(t), z) for r, z in prof for t in a], F)
+    f = grid_faces(n, len(prof), True) + [tuple(range(n))[::-1], tuple(range(len(V) - n, len(V)))]
+    mats = [principled("TagSkin", hexcol("#7B5631"), 0.75)[0], principled("TagFace", None, 0.3)[0], principled("TagInk", hexcol("#5A3A1C"), 0.6)[0],
+            principled("TagSeed", hexcol("#17110F"), 0.2)[0], principled("Gold", hexcol("#F4BE45"), 0.22, Metallic=1.0)[0]]
+    ob = make_object("Cat_Tag", V, f, None, mats)
+    ob.data.polygons[len(f) - 1].material_index = 1
+
+    h, m, w = 0.066, 0.031, 0.050                                        # 큰 글자 반높이, 작은 글자 윗선, w의 반폭
+    lines = [[(-0.127, -h), (-0.127, h)], [(-0.063, m), (-0.121, -0.016)], [(-0.109, -0.006), (-0.059, -h)]]
+    lines += [[(0.062 + dx, y) for dx, y in ((-w, m), (-w * 0.52, -h), (0, m * 0.55), (w * 0.52, -h), (w, m))]]
+    for x in (-0.020, 0.144):
+        lines += [[(x, -h), (x, m)], [(x, 0.0745), (x, 0.0747)]]
+    V, f, _, _ = merge([p for l in lines for p in stroke(l, 0.0135, -0.008, 0.060)])
+    knife = make_object("knife", V, f, None, mats)
+    knife.data.polygons.foreach_set("material_index", np.full(len(f), 2))
+    md = ob.modifiers.new("carve", "BOOLEAN")
+    md.operation, md.object, md.solver, md.use_self = "DIFFERENCE", knife, "EXACT", True
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.modifier_apply(modifier="carve")
+    bpy.data.objects.remove(knife)
+
+    me = ob.data
+    it = [(np.array([v.co for v in me.vertices], F), [tuple(p.vertices) for p in me.polygons], 0, {})]
+    mat = [p.material_index for p in me.polygons]
+    for i in range(18):                                                   # 씨: 심을 두른 물방울
+        t = 2 * math.pi * (i + 0.5) / 18
+        k = 1 + 0.07 * (i % 2)
+        V, f = ball((0, 0, 0), (0.0165, 0.0088, 0.0080), nu=10, nv=6)
+        V[:, 1] *= 1 - 0.45 * sstep(-0.004, 0.016, V[:, 0])
+        d = math.atan2(math.sin(t) * 0.196, math.cos(t) * 0.152)
+        it.append((V @ rot("Z", d + math.pi).T + np.array([0.204 * k * math.cos(t), 0.158 * k * math.sin(t), 0.014], F), f, 3, {}))
+        mat += [3] * len(f)
+    b = np.linspace(0, 2 * np.pi, 20, endpoint=False)
+    for V, f in (tube(np.stack([0.030 * np.cos(b), R + 0.018 + 0.030 * np.sin(b), np.zeros(20)], -1), 0.0095, 6, True),
+                 tube(np.stack([np.zeros(20), R + 0.066 + 0.034 * np.sin(b), 0.034 * np.cos(b)], -1), 0.0095, 6, True)):
+        it.append((V, f, 4, {}))
+        mat += [4] * len(f)
+    V, f, _, _ = merge(it)
+    bpy.data.meshes.remove(me)
+    pos = np.stack([V[:, 0], -V[:, 2], V[:, 1]], -1) @ rot("X", -0.07).T + front + np.array([0, -0.045, -0.092 - R], F)
+    ob = make_object("Cat_Tag", pos, f, None, mats)
+    ob.data.polygons.foreach_set("material_index", mat)
+    ob.data.set_sharp_from_angle(angle=math.radians(38))
+    uv = ob.data.uv_layers.new(name="UVMap")
+    uv.data.foreach_set("uv", (V[[l.vertex_index for l in ob.data.loops]][:, :2] / (2 * R) + 0.5).astype(F).ravel())
+
+    # 과육 그림: 심에서 껍질로 뻗는 결
+    n = 512
+    yy, xx = (np.mgrid[0:n, 0:n].astype(F) + 0.5) / n * 2 * R - R
+    a, e = np.arctan2(yy / 0.80, xx), np.sqrt((xx / 0.190) ** 2 + (yy / 0.118) ** 2)
+    r = np.sqrt(xx * xx + yy * yy) / (R * 0.868)
+    ray = vnoise(np.stack([np.cos(a) * 7, np.sin(a) * 7, r * 0.6], -1).reshape(-1, 3), 11).reshape(n, n)
+    c = mix(hexcol("#A9D34F"), hexcol("#6FAE2B"), sstep(0.45, 1.0, r))
+    c = mix(c, hexcol("#D3EC8A"), sstep(0.52, 0.80, ray) * sstep(1.0, 1.25, e) * sstep(1.02, 0.80, r) * 0.75)
+    c = mix(c, hexcol("#4F8A1E"), sstep(0.93, 1.0, r) * 0.55)
+    c = mix(c, hexcol("#FBF6DC"), sstep(1.05 + 0.030 * np.cos(a * 18), 0.97 + 0.030 * np.cos(a * 18), e))
+    link_image(mats[1], next(q for q in mats[1].node_tree.nodes if q.type == "BSDF_PRINCIPLED"), "Base Color", make_image("tag_color", np.clip(c, 0, 1)))
+    bind(ob, rig, "tag")
+
+
+def build_props(rig):
     # 목걸이: 목둘레를 따라 두른 띠
     c, slope = COLLAR_C, COLLAR_SLOPE
     torso = lambda P: parts(P)["torso"]
@@ -988,22 +1238,7 @@ def build_props(rig, body):
     ob = make_object("Cat_Collar", V, f, {"chest": np.full(len(V), 0.62), "neck": np.full(len(V), 0.38)}, [collar])
     bind(ob, rig)
 
-    # 방울
-    gold, _ = principled("Bell", hexcol("#F4BE45"), 0.22, Metallic=1.0)
-    dark, _ = principled("BellHole", hexcol("#2A1808"), 0.8)
-    front = c + (rad[0] + 0.115) * D[0]
-    b0 = front + np.array([0, -0.060, -0.120], F)
-    V1, Q1 = ball(b0, (0.112, 0.112, 0.106), nu=32, nv=20)
-    a = np.linspace(0, 2 * np.pi, 40, endpoint=False)
-    V2, Q2 = tube(np.stack([b0[0] + 0.113 * np.cos(a), b0[1] + 0.113 * np.sin(a), np.full(40, b0[2] - 0.004)], -1), 0.011, 6, True)
-    V3, Q3 = tube([b0 + np.array([x, -0.1125 * math.cos(x / 0.075), -0.055], F) for x in np.linspace(-0.05, 0.05, 8)], 0.009, 6)
-    V4, Q4 = ball(b0 + np.array([0, -0.080, -0.072], F), (0.020, 0.020, 0.020), nu=10, nv=8)
-    a = np.linspace(0, 2 * np.pi, 20, endpoint=False)
-    V5, Q5 = tube(np.stack([np.full(20, b0[0]), b0[1] + 0.028 * np.cos(a), b0[2] + 0.122 + 0.030 * np.sin(a)], -1), 0.010, 6, True)
-    V, faces, mat, _ = merge([(V1, Q1, 0, {}), (V2, Q2, 0, {}), (V3, Q3, 1, {}), (V4, Q4, 1, {}), (V5, Q5, 0, {})])
-    ob = make_object("Cat_Bell", V, faces, None, [gold, dark])
-    ob.data.polygons.foreach_set("material_index", mat)
-    bind(ob, rig, "bell")
+    build_tag(rig, c + (rad[0] + 0.115) * D[0])
 
     # 방석
     rows, nr, ns = [], 34, 96
@@ -1031,10 +1266,126 @@ def build_props(rig, body):
     ob.data.polygons.foreach_set("material_index", mat)
 
 
+def plain(name, items, mats, smooth_angle=None):
+    """merge로 모은 조각들을 재질별로 칠한 물체 하나로."""
+    V, f, mat, _ = merge(items)
+    ob = make_object(name, V, f, None, [bpy.data.materials.get(m[0]) or principled(*m)[0] for m in mats])   # 같은 이름의 재질은 함께 쓴다
+    ob.data.polygons.foreach_set("material_index", mat)
+    if smooth_angle:
+        ob.data.set_sharp_from_angle(angle=math.radians(smooth_angle))
+    return ob
+
+
+def build_toys():
+    """방석 둘레의 소품과 빗. 모두 원점에 놓고 바닥에 닿는 곳을 z=0으로 맞춘다. 놓는 자리는 cat.js와 stage()가 정한다."""
+    rng = np.random.default_rng(8)
+
+    # 털실 뭉치: 여러 방향으로 감은 실 띠. 실 한 가닥은 겉에서 보이는 반쪽만 만든다
+    R, r, n, it = 0.42, 0.030, 40, []
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    V, f = ball((0, 0, R), (R * 0.955,) * 3, nu=28, nv=16)
+    it.append((V, f, 0, {}))
+    golden = np.pi * (3 - math.sqrt(5))
+    for b in range(11):
+        z = 1 - (b + 0.5) / 11
+        ax = np.array([math.sqrt(1 - z * z) * math.cos(golden * b), math.sqrt(1 - z * z) * math.sin(golden * b), z], F)
+        e1 = unit(np.cross(ax, np.array([0.31, 0.77, 0.55], F)))
+        e2 = np.cross(ax, e1)
+        for k in range(6):
+            h = (k - 2.5) * r * 1.72 + rng.normal(0, 0.002)
+            lift = R * (0.978 + 0.022 * (b % 4) / 3)
+            tilt = rng.normal(0, 0.02)
+            rows = []
+            for dh, dr in ((-r, -0.55 * r), (0, 0.45 * r), (r, -0.55 * r)):
+                ring = math.sqrt(max(lift ** 2 - h * h, 0)) + dr
+                rows.append(ring * (np.cos(a)[:, None] * e1 + np.sin(a)[:, None] * e2) + (h + dh + tilt * np.sin(a) * R)[:, None] * ax)
+            V = np.stack(rows, 1).reshape(-1, 3) + np.array([0, 0, R], F)
+            f = [(i * 3 + j, (i + 1) % n * 3 + j, (i + 1) % n * 3 + j + 1, i * 3 + j + 1) for i in range(n) for j in range(2)]
+            it.append((V, f, 0, {}))
+    t = np.linspace(0, 1, 70)                                              # 바닥에 풀려 나온 실
+    curl = 6.6 * sstep(0.35, 1.0, t)
+    path = np.stack([0.34 + 0.80 * sstep(0, 0.75, t) + 0.15 * np.sin(curl), -0.10 - 0.34 * np.sin(t * 3.0) + 0.15 * np.cos(curl), 0.026 + 0.10 * (1 - sstep(0, 0.12, t)) + 0.045 * sstep(0.80, 1.0, t)], -1)
+    it.append((*tube(path, 0.026, 6), 0, {}))
+    plain("Yarn", it, [("Yarn", hexcol("#E8604C"), 0.95)])
+
+    # 줄무늬 공
+    V, f = ball((0, 0, 0.30), (0.30,) * 3, nu=48, nv=28)
+    q = V[[i[0] for i in f]] * 0.25 + V[[i[1] for i in f]] * 0.25 + V[[i[2] for i in f]] * 0.25 + V[[i[3] for i in f]] * 0.25 - np.array([0, 0, 0.30], F)
+    pane = np.floor((np.arctan2(q[:, 1], q[:, 0]) / (2 * np.pi) + 1) * 6).astype(int) % 2
+    pane = np.where(np.abs(q[:, 2]) > 0.262, 2, pane)
+    ob = make_object("Ball", V, f, None, [principled("BallA", hexcol("#F7E9CB"), 0.4)[0], principled("BallB", hexcol("#D8382F"), 0.4)[0], principled("BallC", hexcol("#F2B63A"), 0.4)[0]])
+    ob.data.polygons.foreach_set("material_index", pane)
+
+    # 물고기 인형: 옆으로 누운 도톰한 천 인형. 머리와 몸이 만나는 곳은 바느질 끈으로 가린다
+    def fish(P):
+        s = P.copy()
+        s[:, 2] = np.abs(s[:, 2])
+        d = ell(P, (0.02, 0, 0), (0.46, 0.25, 0.165))
+        for sy in (1, -1):
+            w = (P - np.array([-0.565, 0.115 * sy, 0], F)) @ rot("Z", -0.75 * sy)      # 꼬리지느러미 두 갈래
+            d = smin(d, ell(w, (0, 0, 0), (0.215, 0.100, 0.066)), 0.11)
+        d = smin(d, ell(P, (-0.06, 0.26, 0), (0.17, 0.10, 0.050)), 0.05)
+        return smin(d, ell(P, (0.00, -0.25, 0), (0.10, 0.085, 0.045)), 0.05)
+
+    V, Q, _ = mesh_sdf(fish, (-0.90, -0.45, -0.24), (0.56, 0.45, 0.24), 0.036, 4)
+    it = [(V, Q[(V[Q][:, :, 0].mean(1) <= 0.19)], 0, {}), (V, Q[(V[Q][:, :, 0].mean(1) > 0.19)], 1, {})]
+    a = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+    seam = lambda x, k: np.stack([np.full(36, x) + k * np.cos(a) ** 2, *(m * np.sqrt(1 - ((x + k * np.cos(a) ** 2 - 0.02) / 0.46) ** 2) * g(a) for m, g in ((0.254, np.cos), (0.171, np.sin)))], -1)
+    it.append((*tube(seam(0.19, -0.03), 0.017, 6, True), 1, {}))
+    for x in (0.02, -0.15):
+        it.append((*tube(seam(x, -0.03), 0.013, 6, True), 1, {}))
+    for sz in (1, -1):
+        it.append((*ball((0.315, 0.055, 0.122 * sz), (0.036, 0.036, 0.020), nu=14, nv=8), 2, {}))
+        t = np.linspace(0, 1, 8)
+        it.append((*tube(np.stack([0.445 - 0.10 * t, -0.03 - 0.075 * np.sin(t * 2.2), sz * (0.045 + 0.075 * t)], -1), 0.009, 5), 2, {}))
+    it = [(v + np.array([0, 0, 0.165], F), f, m, w) for v, f, m, w in it]
+    plain("Fish", it, [("Fish", hexcol("#4F8FD0"), 0.95), ("FishTrim", hexcol("#FFF1D6"), 0.95), ("Bead", hexcol("#1A1518"), 0.2)])
+
+    # 쥐 인형
+    def mouse(P):
+        d = ell(P, (0, 0, 0.150), (0.27, 0.175, 0.155))
+        return smin(d, ell(P, (0.22, 0, 0.115), (0.13, 0.080, 0.075)), 0.10)
+
+    V, Q, _ = mesh_sdf(mouse, (-0.36, -0.26, -0.05), (0.44, 0.26, 0.38), 0.034, 4)
+    it = [(V, Q, 0, {}), (*ball((0.352, 0, 0.125), (0.024, 0.026, 0.022), nu=10, nv=7), 1, {})]
+    for sy in (1, -1):
+        M = rot("Z", -0.35 * sy) @ rot("Y", 0.55)
+        it.append((*ball((0.10, 0.105 * sy, 0.315), (0.026, 0.080, 0.085), M, nu=16, nv=10), 0, {}))
+        it.append((*ball(np.array([0.10, 0.105 * sy, 0.315], F) + M @ np.array([0.014, 0, 0], F), (0.018, 0.058, 0.062), M, nu=16, nv=10), 1, {}))
+        it.append((*ball((0.255, 0.060 * sy, 0.168), (0.017,) * 3, nu=10, nv=7), 2, {}))
+    t = np.linspace(0, 1, 26)
+    it.append((*tube(np.stack([-0.25 - 0.48 * t, 0.12 * np.sin(t * 7), 0.10 - 0.082 * sstep(0, 0.35, t)], -1), 0.017 - 0.006 * t, 6), 1, {}))
+    plain("Mouse", it, [("Mouse", hexcol("#9AA3AE"), 0.95), ("MousePink", hexcol("#F2A0A0"), 0.9), ("Bead", hexcol("#1A1518"), 0.2)])
+
+    # 빗: 나무 손잡이, 도톰한 쿠션, 끝이 둥근 빗살. 빗살은 -z, 손잡이는 -y로 뻗는다
+    def wood(P):
+        head = ell(P, (0, 0.02, 0.045), (0.215, 0.315, 0.075))
+        d = smin(head, cap(P, (0, -0.22, 0.045), (0, -0.50, 0.050), 0.050, 0.045), 0.10)
+        d = smin(d, ell(P, (0, -0.68, 0.055), (0.062, 0.20, 0.050)), 0.08)
+        return smax(d, -(P[:, 2] - 0.005), 0.03)
+
+    V, Q, _ = mesh_sdf(wood, (-0.28, -0.96, -0.06), (0.28, 0.42, 0.18), 0.032, 4)
+    it = [(V, Q, 0, {}), (*ball((0, 0.02, 0.004), (0.178, 0.270, 0.034), nu=32, nv=10), 1, {})]
+    for i in range(-4, 5):
+        for j in range(-6, 7):
+            x, y = i * 0.040 + (j % 2) * 0.020, j * 0.040
+            e = (x / 0.155) ** 2 + (y / 0.245) ** 2
+            if e < 1:
+                z = -0.024 * math.sqrt(1 - e) - 0.002
+                it.append((*tube([(x, y + 0.02, z), (x, y + 0.02, z - 0.105), (x, y + 0.02, z - 0.118)], (0.0062, 0.0050, 0.0085), 5), 2, {}))
+    plain("Brush", it, [("BrushWood", hexcol("#C98B4B"), 0.45), ("BrushPad", hexcol("#FFF3DF"), 0.6), ("BrushPin", hexcol("#5A4A44"), 0.4)])
+
+
 # ------------------------------------------------------------------ 8. 블렌더에서 열었을 때의 모습
-def stage(rig):
-    """눈을 뜨고 꼬리를 감은 자세로 바꾸고 조명과 카메라를 놓는다. 웹용 glb를 내보낸 다음에 부른다."""
+def stage(rig, walk):
+    """눈을 뜨고 꼬리를 감은 자세로 바꾸고 소품·조명·카메라를 놓는다. 웹용 glb를 내보낸 다음에 부른다."""
     sc, pb = bpy.context.scene, rig.pose.bones
+    for ob in (walk, bpy.data.objects["Cat_Walk"]):       # 걷는 몸은 숨겨 둔다. 오른쪽 목록(아웃라이너)에서 켜 볼 수 있다
+        ob.hide_viewport = ob.hide_render = True
+    for name, x, y, z, turn_, k in (("Yarn", 2.45, -1.30, -0.47, 0.5, 1.0), ("Ball", -2.55, -1.05, -0.47, 0.4, 1.0), ("Fish", -1.42, -0.55, 0.10, 0.5, 0.95),
+                                    ("Mouse", 2.05, -2.05, -0.47, 2.6, 0.9), ("Brush", -2.60, 1.60, -0.35, 0.9, 1.0)):
+        ob = bpy.data.objects[name]
+        ob.location, ob.rotation_euler, ob.scale = (x, y, z), (0, 0, turn_), (k, k, k)
 
     def turn(name, q):
         M = pb[name].bone.matrix_local
@@ -1092,19 +1443,21 @@ def main():
     if not bpy.app.background:
         raise RuntimeError("블렌더 창 안에서 돌리면 열어 둔 작업이 사라집니다. 맨 위에 적힌 명령으로 실행하세요.")
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    rig = build_rig()
+    rig, walk = build_rig("CatRig", BONES), build_rig("WalkRig", WBONES)
     mouth_path()
-    body = build_fur(rig)
+    build_fur(rig)
+    build_walk(walk)
     build_face(rig)
     build_eyes(rig)
-    build_props(rig, body)
+    build_props(rig)
+    build_toys()
     bpy.ops.object.select_all(action="SELECT")
     out = os.path.join(HERE, "cat.glb")
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_yup=True, export_attributes=True,
                               export_animations=False, export_rest_position_armature=True, export_image_format="WEBP",
                               export_image_quality=88, export_tangents=False)
     print(f"  cat.glb {os.path.getsize(out) / 1e6:.1f}MB")
-    stage(rig)
+    stage(rig, walk)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, "cat.blend"), compress=True)
 
 
